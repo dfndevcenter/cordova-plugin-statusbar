@@ -92,10 +92,42 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
 
 -(void)cordovaViewWillAppear:(NSNotification*)notification
 {
-    //add a small delay ( 0.1 seconds ) or statusbar size will be wrong
-    __weak CDVStatusBar* weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        [weakSelf resizeWebView];
+    __weak CDVStatusBar *weakSelf = self;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        CDVStatusBar *strongSelf = weakSelf;
+        if (!strongSelf) return;
+
+        if (@available(iOS 13.0, *)) {
+            UIWindowScene *windowScene =
+                strongSelf.viewController.view.window.windowScene;
+
+            if (!windowScene) {
+                NSLog(@"StatusBar: WindowScene is not available yet.");
+                return;
+            }
+
+            CGRect statusBarFrame =
+                windowScene.statusBarManager.statusBarFrame;
+
+            strongSelf->_statusBarBackgroundView.frame =
+                CGRectIntegral(statusBarFrame);
+
+            strongSelf->_statusBarBackgroundView.backgroundColor =
+                strongSelf->_statusBarBackgroundColor;
+
+            strongSelf->_statusBarBackgroundView.hidden = NO;
+
+            if (!strongSelf.statusBarOverlaysWebView) {
+                [strongSelf.webView.superview
+                    addSubview:strongSelf->_statusBarBackgroundView];
+            }
+
+            NSLog(@"StatusBar scene frame: %@",
+                  NSStringFromCGRect(statusBarFrame));
+        }
+
+        [strongSelf resizeWebView];
     });
 }
 
@@ -198,20 +230,34 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
 
 - (void) initializeStatusBarBackgroundView
 {
-    CGRect statusBarFrame = [UIApplication sharedApplication].statusBarFrame;
+    CGRect statusBarFrame = CGRectZero;
 
-    if ([[UIApplication sharedApplication]statusBarOrientation] == UIInterfaceOrientationPortraitUpsideDown &&
-        statusBarFrame.size.height + statusBarFrame.origin.y == [self.viewController.view.window bounds].size.height) {
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *windowScene =
+            self.viewController.view.window.windowScene;
 
-        // When started in upside-down orientation on iOS 7, status bar will be bound to lower edge of the
-        // screen (statusBarFrame.origin.y will be somewhere around screen height). In this case we need to
-        // correct frame's coordinates
-        statusBarFrame.origin.y = 0;
+        if (windowScene) {
+            statusBarFrame =
+                windowScene.statusBarManager.statusBarFrame;
+        }
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        statusBarFrame =
+            [UIApplication sharedApplication].statusBarFrame;
+#pragma clang diagnostic pop
     }
 
-    _statusBarBackgroundView = [[UIView alloc] initWithFrame:statusBarFrame];
-    _statusBarBackgroundView.backgroundColor = _statusBarBackgroundColor;
-    _statusBarBackgroundView.autoresizingMask = (UIViewAutoresizingFlexibleWidth  | UIViewAutoresizingFlexibleBottomMargin);
+    _statusBarBackgroundView =
+        [[UIView alloc] initWithFrame:CGRectIntegral(statusBarFrame)];
+
+    _statusBarBackgroundView.backgroundColor =
+        _statusBarBackgroundColor;
+
+    _statusBarBackgroundView.autoresizingMask =
+        (UIViewAutoresizingFlexibleWidth |
+         UIViewAutoresizingFlexibleBottomMargin);
+
     _statusBarBackgroundView.autoresizesSubviews = YES;
 }
 
@@ -309,13 +355,22 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
 - (void) backgroundColorByName:(CDVInvokedUrlCommand*)command
 {
     id value = [command argumentAtIndex:0];
-    if (!([value isKindOfClass:[NSString class]])) {
+
+    if (![value isKindOfClass:[NSString class]]) {
         value = @"black";
     }
 
-    SEL selector = NSSelectorFromString([value stringByAppendingString:@"Color"]);
+    SEL selector = NSSelectorFromString(
+        [value stringByAppendingString:@"Color"]
+    );
+
     if ([UIColor respondsToSelector:selector]) {
-        _statusBarBackgroundView.backgroundColor = [UIColor performSelector:selector];
+        UIColor *color = [UIColor performSelector:selector];
+
+        _statusBarBackgroundColor = color;
+        _statusBarBackgroundView.backgroundColor = color;
+        self.webView.backgroundColor = color;
+        self.webView.scrollView.backgroundColor = color;
     }
 }
 
@@ -326,8 +381,14 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
     [scanner setScanLocation:1];
     [scanner scanHexInt:&rgbValue];
 
-    _statusBarBackgroundColor = [UIColor colorWithRed:((rgbValue & 0xFF0000) >> 16)/255.0 green:((rgbValue & 0xFF00) >> 8)/255.0 blue:(rgbValue & 0xFF)/255.0 alpha:1.0];
+    _statusBarBackgroundColor = [UIColor colorWithRed:((rgbValue & 0xFF0000) >> 16)/255.0
+                                                green:((rgbValue & 0xFF00) >> 8)/255.0
+                                                 blue:(rgbValue & 0xFF)/255.0
+                                                alpha:1.0];
+
     _statusBarBackgroundView.backgroundColor = _statusBarBackgroundColor;
+    self.webView.backgroundColor = _statusBarBackgroundColor;
+    self.webView.scrollView.backgroundColor = _statusBarBackgroundColor;
 }
 
 - (void) backgroundColorByHexString:(CDVInvokedUrlCommand*)command
@@ -418,25 +479,66 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
     }
 }
 
--(void)resizeStatusBarBackgroundView {
-    CGRect statusBarFrame = [UIApplication sharedApplication].statusBarFrame;
-    CGRect sbBgFrame = _statusBarBackgroundView.frame;
-    sbBgFrame.size = statusBarFrame.size;
-    _statusBarBackgroundView.frame = sbBgFrame;
+-(void)resizeStatusBarBackgroundView
+{
+    CGRect statusBarFrame = CGRectZero;
+
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *windowScene =
+            self.viewController.view.window.windowScene;
+
+        if (windowScene) {
+            statusBarFrame =
+                windowScene.statusBarManager.statusBarFrame;
+        }
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        statusBarFrame =
+            [UIApplication sharedApplication].statusBarFrame;
+#pragma clang diagnostic pop
+    }
+
+    _statusBarBackgroundView.frame =
+        CGRectIntegral(statusBarFrame);
+
+    _statusBarBackgroundView.backgroundColor =
+        _statusBarBackgroundColor;
 }
 
 -(void)resizeWebView
 {
     CGRect bounds = [self.viewController.view.window bounds];
+
     if (CGRectEqualToRect(bounds, CGRectZero)) {
         bounds = [[UIScreen mainScreen] bounds];
     }
 
     self.viewController.view.frame = bounds;
+	self.webView.frame = bounds;
 
-    self.webView.frame = bounds;
+    // Apply the configured status bar colour to the WebView backgrounds.
+    self.webView.backgroundColor = _statusBarBackgroundColor;
+    self.webView.scrollView.backgroundColor = _statusBarBackgroundColor;
 
-    CGRect statusBarFrame = [UIApplication sharedApplication].statusBarFrame;
+    CGRect statusBarFrame = CGRectZero;
+
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *windowScene =
+            self.viewController.view.window.windowScene;
+
+        if (windowScene) {
+            statusBarFrame =
+                windowScene.statusBarManager.statusBarFrame;
+        }
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        statusBarFrame =
+            [UIApplication sharedApplication].statusBarFrame;
+#pragma clang diagnostic pop
+    }
+
     CGRect frame = self.webView.frame;
     CGFloat height = statusBarFrame.size.height;
 
@@ -444,16 +546,17 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
         frame.origin.y = height;
     } else {
         float safeAreaTop = self.webView.safeAreaInsets.top;
-        if (height >= safeAreaTop && safeAreaTop >0) {
-            // Sometimes when in-call/recording/hotspot larger status bar is present, the safeAreaTop is 40 but we want frame.origin.y to be 20
+
+        if (height >= safeAreaTop && safeAreaTop > 0) {
+            // Handle larger status bar heights.
             frame.origin.y = safeAreaTop == 40 ? 20 : height - safeAreaTop;
         } else {
             frame.origin.y = 0;
         }
     }
+
     frame.size.height -= frame.origin.y;
     self.webView.frame = frame;
-    
 }
 
 - (void) dealloc
